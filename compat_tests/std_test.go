@@ -195,7 +195,7 @@ func TestUnmarshalLikeStandardLibrary(t *testing.T) {
 		{"int32", func() interface{} { return new(int32) }, []string{`2147483647`, `2147483648`, `-2147483648`, `-2147483649`, `4294967297`}},
 		{"uint32", func() interface{} { return new(uint32) }, []string{`4294967295`, `4294967296`, `6442450943`, `42949672950`, `99999999999`}},
 		{"int64", func() interface{} { return new(int64) }, []string{`9223372036854775807`, `9223372036854775808`, `-9223372036854775808`, `-9223372036854775809`}},
-		{"uint64", func() interface{} { return new(uint64) }, []string{`18446744073709551615`, `18446744073709551616`, `184467440737095516150`}},
+		{"uint64", func() interface{} { return new(uint64) }, []string{`18446744073709551615`, `18446744073709551616`, `184467440737095516150`, `27670116110564327424`}},
 		{"float32", func() interface{} { return new(float32) }, []string{`1.5`, `3.4028235e38`, `1e39`, `-0`, `0.1`, `16777217`}},
 		{"float64", func() interface{} { return new(float64) }, []string{`1.5`, `1e308`, `1e309`, `5e-324`, `123456789012345678901234567890`, `0.30000000000000004`, `1E5`, `1.e5`, `00.5`}},
 		{"bool", func() interface{} { return new(bool) }, []string{`true`, `false`, `null`, `1`, `"true"`, `truex`, `fals`}},

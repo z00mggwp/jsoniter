@@ -18,7 +18,7 @@ All imports stay as they are, and packages you depend on use the fork too. To go
 
 ## What is fixed
 
-`ConfigCompatibleWithStandardLibrary` is compared with `encoding/json` in [about 200 cases](compat_tests/std_test.go), with Go 1.18, 1.23, 1.24 and the newest version, on amd64, 386 and arm64, with the race detector and `checkptr`. v1.1.12 differs in dozens of them.
+`ConfigCompatibleWithStandardLibrary` is compared with `encoding/json` with [about 280 values and inputs](compat_tests/std_test.go), with Go 1.18, 1.23, 1.24 and the newest version, on amd64, 386 and arm64, with the race detector and `checkptr`. v1.1.12 differs in dozens of them ([see for yourself](https://github.com/z00mggwp/jsoniter/actions/workflows/bench.yml), job "original").
 
 **Crashes and damaged memory**
 
