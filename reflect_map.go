@@ -79,7 +79,7 @@ func decoderOfMapKey(ctx *ctx, typ reflect2.Type) ValDecoder {
 
 	switch typ.Kind() {
 	case reflect.String:
-		return decoderOfType(ctx, reflect2.DefaultTypeOfKind(reflect.String))
+		return &stringMapKeyDecoder{decoderOfType(ctx, reflect2.DefaultTypeOfKind(reflect.String))}
 	case reflect.Bool,
 		reflect.Uint8, reflect.Int8,
 		reflect.Uint16, reflect.Int16,
@@ -155,8 +155,10 @@ func (decoder *mapDecoder) Decode(ptr unsafe.Pointer, iter *Iterator) {
 	c := iter.nextToken()
 	if c == 'n' {
 		iter.skipThreeBytes('u', 'l', 'l')
-		*(*unsafe.Pointer)(ptr) = nil
-		mapType.UnsafeSet(ptr, mapType.UnsafeNew())
+		if !iter.failed() {
+			*(*unsafe.Pointer)(ptr) = nil
+			mapType.UnsafeSet(ptr, mapType.UnsafeNew())
+		}
 		return
 	}
 	if mapType.UnsafeIsNil(ptr) {
@@ -198,6 +200,21 @@ func (decoder *mapDecoder) Decode(ptr unsafe.Pointer, iter *Iterator) {
 	}
 }
 
+// stringMapKeyDecoder does not take null as a key
+type stringMapKeyDecoder struct {
+	decoder ValDecoder
+}
+
+func (decoder *stringMapKeyDecoder) Decode(ptr unsafe.Pointer, iter *Iterator) {
+	c := iter.nextToken()
+	if c != '"' {
+		iter.ReportError("ReadMapCB", `expect ", but found `+string([]byte{c}))
+		return
+	}
+	iter.unreadByte()
+	decoder.decoder.Decode(ptr, iter)
+}
+
 type numericMapKeyDecoder struct {
 	decoder ValDecoder
 }
@@ -235,14 +252,30 @@ type dynamicMapKeyEncoder struct {
 	valType reflect2.Type
 }
 
+// The encoder of the key is made while values are written, by many goroutines at the same time.
+// So it needs a ctx of its own, the maps in the shared one must not change any more.
+func (encoder *dynamicMapKeyEncoder) encoderOf(obj interface{}) ValEncoder {
+	return encoderOfMapKey(&ctx{
+		frozenConfig: encoder.ctx.frozenConfig,
+		prefix:       encoder.ctx.prefix,
+		encoders:     map[reflect2.Type]ValEncoder{},
+		decoders:     map[reflect2.Type]ValDecoder{},
+	}, reflect2.TypeOf(obj))
+}
+
 func (encoder *dynamicMapKeyEncoder) Encode(ptr unsafe.Pointer, stream *Stream) {
 	obj := encoder.valType.UnsafeIndirect(ptr)
-	encoderOfMapKey(encoder.ctx, reflect2.TypeOf(obj)).Encode(reflect2.PtrOf(obj), stream)
+	if obj == nil {
+		stream.WriteEmptyString()
+		stream.Error = fmt.Errorf("unsupported map key: nil")
+		return
+	}
+	encoder.encoderOf(obj).Encode(reflect2.PtrOf(obj), stream)
 }
 
 func (encoder *dynamicMapKeyEncoder) IsEmpty(ptr unsafe.Pointer) bool {
 	obj := encoder.valType.UnsafeIndirect(ptr)
-	return encoderOfMapKey(encoder.ctx, reflect2.TypeOf(obj)).IsEmpty(reflect2.PtrOf(obj))
+	return obj == nil || encoder.encoderOf(obj).IsEmpty(reflect2.PtrOf(obj))
 }
 
 type mapEncoder struct {
@@ -256,8 +289,17 @@ func (encoder *mapEncoder) Encode(ptr unsafe.Pointer, stream *Stream) {
 		stream.WriteNil()
 		return
 	}
-	stream.WriteObjectStart()
 	iter := encoder.mapType.UnsafeIterate(ptr)
+	if !iter.HasNext() {
+		stream.WriteEmptyObject()
+		return
+	}
+	value := *(*unsafe.Pointer)(ptr)
+	if !stream.enter(value, nestedMap) {
+		return
+	}
+	defer stream.leave(value, nestedMap)
+	stream.WriteObjectStart()
 	for i := 0; iter.HasNext(); i++ {
 		if i != 0 {
 			stream.WriteMore()
@@ -290,10 +332,21 @@ func (encoder *sortKeysMapEncoder) Encode(ptr unsafe.Pointer, stream *Stream) {
 		stream.WriteNil()
 		return
 	}
-	stream.WriteObjectStart()
 	mapIter := encoder.mapType.UnsafeIterate(ptr)
+	if !mapIter.HasNext() {
+		stream.WriteEmptyObject()
+		return
+	}
+	value := *(*unsafe.Pointer)(ptr)
+	if !stream.enter(value, nestedMap) {
+		return
+	}
+	defer stream.leave(value, nestedMap)
+	stream.WriteObjectStart()
 	subStream := stream.cfg.BorrowStream(nil)
 	subStream.Attachment = stream.Attachment
+	subStream.indention = stream.indention
+	subStream.nesting = stream.nesting
 	subIter := stream.cfg.BorrowIterator(nil)
 	keyValues := encodedKeyValues{}
 	for mapIter.HasNext() {

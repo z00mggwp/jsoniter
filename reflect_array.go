@@ -47,7 +47,7 @@ func (encoder *arrayEncoder) Encode(ptr unsafe.Pointer, stream *Stream) {
 		encoder.elemEncoder.Encode(elemPtr, stream)
 	}
 	stream.WriteArrayEnd()
-	if stream.Error != nil && stream.Error != io.EOF {
+	if stream.Error != nil && stream.Error != io.EOF && stream.addsToError() {
 		stream.Error = fmt.Errorf("%v: %s", encoder.arrayType, stream.Error.Error())
 	}
 }
@@ -79,26 +79,25 @@ func (decoder *arrayDecoder) doDecode(ptr unsafe.Pointer, iter *Iterator) {
 		iter.ReportError("decode array", "expect [ or n, but found "+string([]byte{c}))
 		return
 	}
+	length := 0
 	c = iter.nextToken()
-	if c == ']' {
-		return
-	}
-	iter.unreadByte()
-	elemPtr := arrayType.UnsafeGetIndex(ptr, 0)
-	decoder.elemDecoder.Decode(elemPtr, iter)
-	length := 1
-	for c = iter.nextToken(); c == ','; c = iter.nextToken() {
-		if length >= arrayType.Len() {
-			iter.Skip()
-			continue
-		}
-		idx := length
-		length += 1
-		elemPtr = arrayType.UnsafeGetIndex(ptr, idx)
-		decoder.elemDecoder.Decode(elemPtr, iter)
-	}
 	if c != ']' {
-		iter.ReportError("decode array", "expect ], but found "+string([]byte{c}))
-		return
+		iter.unreadByte()
+		for c = ','; c == ','; c = iter.nextToken() {
+			if length >= arrayType.Len() {
+				iter.Skip()
+				continue
+			}
+			decoder.elemDecoder.Decode(arrayType.UnsafeGetIndex(ptr, length), iter)
+			length++
+		}
+		if c != ']' {
+			iter.ReportError("decode array", "expect ], but found "+string([]byte{c}))
+			return
+		}
+	}
+	// the elements that are not in the input become zero
+	for ; length < arrayType.Len(); length++ {
+		arrayType.UnsafeSetIndex(ptr, length, arrayType.Elem().UnsafeNew())
 	}
 }

@@ -269,6 +269,11 @@ func (iter *Iterator) loadMore() bool {
 				if iter.Error == nil {
 					iter.Error = err
 				}
+				// everything has been read, do not read the last number again
+				iter.head = iter.tail
+				if iter.captured != nil {
+					iter.captureStartedAt = iter.tail
+				}
 				return false
 			}
 		} else {
@@ -346,4 +351,9 @@ func (iter *Iterator) decrementDepth() (success bool) {
 	}
 	iter.ReportError("decrementDepth", "unexpected negative nesting")
 	return false
+}
+
+// failed tells whether there was an error. The end of the input is none.
+func (iter *Iterator) failed() bool {
+	return iter.Error != nil && iter.Error != io.EOF
 }

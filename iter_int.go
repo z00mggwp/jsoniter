@@ -201,7 +201,7 @@ func (iter *Iterator) readUint32(c byte) (ret uint32) {
 			}
 			if value > uint32SafeToMultiply10 {
 				value2 := (value << 3) + (value << 1) + uint32(ind)
-				if value2 < value {
+				if value > (math.MaxUint32-uint32(ind))/10 {
 					iter.ReportError("readUint32", "overflow")
 					return
 				}
@@ -323,7 +323,7 @@ func (iter *Iterator) readUint64(c byte) (ret uint64) {
 			}
 			if value > uint64SafeToMultiple10 {
 				value2 := (value << 3) + (value << 1) + uint64(ind)
-				if value2 < value {
+				if value > (math.MaxUint64-uint64(ind))/10 {
 					iter.ReportError("readUint64", "overflow")
 					return
 				}

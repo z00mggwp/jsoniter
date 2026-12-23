@@ -338,5 +338,46 @@ func validateFloat(str string) string {
 
 // ReadNumber read json.Number
 func (iter *Iterator) ReadNumber() (ret json.Number) {
-	return json.Number(iter.readNumberAsString())
+	str := iter.readNumberAsString()
+	if !iter.failed() && !isValidNumber(str) {
+		iter.ReportError("ReadNumber", "invalid number")
+		return ""
+	}
+	return json.Number(str)
+}
+
+// isValidNumber tells whether the text is a number of JSON
+func isValidNumber(s string) bool {
+	i := 0
+	digits := func() bool {
+		start := i
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+		return i > start
+	}
+	if i < len(s) && s[i] == '-' {
+		i++
+	}
+	if i < len(s) && s[i] == '0' {
+		i++
+	} else if !digits() {
+		return false
+	}
+	if i < len(s) && s[i] == '.' {
+		i++
+		if !digits() {
+			return false
+		}
+	}
+	if i < len(s) && (s[i] == 'e' || s[i] == 'E') {
+		i++
+		if i < len(s) && (s[i] == '+' || s[i] == '-') {
+			i++
+		}
+		if !digits() {
+			return false
+		}
+	}
+	return i == len(s)
 }

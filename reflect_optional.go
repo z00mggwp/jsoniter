@@ -27,7 +27,9 @@ type OptionalDecoder struct {
 
 func (decoder *OptionalDecoder) Decode(ptr unsafe.Pointer, iter *Iterator) {
 	if iter.ReadNil() {
-		*((*unsafe.Pointer)(ptr)) = nil
+		if !iter.failed() {
+			*((*unsafe.Pointer)(ptr)) = nil
+		}
 	} else {
 		if *((*unsafe.Pointer)(ptr)) == nil {
 			//pointer to null, we have to allocate memory to hold the value
@@ -64,10 +66,12 @@ type OptionalEncoder struct {
 }
 
 func (encoder *OptionalEncoder) Encode(ptr unsafe.Pointer, stream *Stream) {
-	if *((*unsafe.Pointer)(ptr)) == nil {
+	value := *((*unsafe.Pointer)(ptr))
+	if value == nil {
 		stream.WriteNil()
-	} else {
-		encoder.ValueEncoder.Encode(*((*unsafe.Pointer)(ptr)), stream)
+	} else if stream.enter(value, nestedPtr) {
+		encoder.ValueEncoder.Encode(value, stream)
+		stream.leave(value, nestedPtr)
 	}
 }
 
@@ -109,7 +113,8 @@ func (encoder *dereferenceEncoder) IsEmbeddedPtrNil(ptr unsafe.Pointer) bool {
 }
 
 type referenceEncoder struct {
-	encoder ValEncoder
+	encoder      ValEncoder
+	checkIsEmpty checkIsEmpty
 }
 
 func (encoder *referenceEncoder) Encode(ptr unsafe.Pointer, stream *Stream) {
@@ -117,7 +122,8 @@ func (encoder *referenceEncoder) Encode(ptr unsafe.Pointer, stream *Stream) {
 }
 
 func (encoder *referenceEncoder) IsEmpty(ptr unsafe.Pointer) bool {
-	return encoder.encoder.IsEmpty(unsafe.Pointer(&ptr))
+	// what counts is the value, the pointer to it is never nil
+	return encoder.checkIsEmpty.IsEmpty(ptr)
 }
 
 type referenceDecoder struct {

@@ -94,6 +94,9 @@ func (any *arrayLazyAny) ToVal(val interface{}) {
 	iter := any.cfg.BorrowIterator(any.buf)
 	defer any.cfg.ReturnIterator(iter)
 	iter.ReadVal(val)
+	if iter.failed() {
+		any.err = iter.Error
+	}
 }
 
 func (any *arrayLazyAny) Get(path ...interface{}) Any {

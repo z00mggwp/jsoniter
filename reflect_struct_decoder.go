@@ -12,21 +12,8 @@ import (
 func decoderOfStruct(ctx *ctx, typ reflect2.Type) ValDecoder {
 	bindings := map[string]*Binding{}
 	structDescriptor := describeStruct(ctx, typ)
-	for _, binding := range structDescriptor.Fields {
-		for _, fromName := range binding.FromNames {
-			old := bindings[fromName]
-			if old == nil {
-				bindings[fromName] = binding
-				continue
-			}
-			ignoreOld, ignoreNew := resolveConflictBinding(ctx.frozenConfig, old, binding)
-			if ignoreOld {
-				delete(bindings, fromName)
-			}
-			if !ignoreNew {
-				bindings[fromName] = binding
-			}
-		}
+	for _, field := range visibleFields(ctx.frozenConfig, structDescriptor.Fields, func(b *Binding) []string { return b.FromNames }) {
+		bindings[field.name] = field.binding
 	}
 	fields := map[string]*structFieldDecoder{}
 	for k, binding := range bindings {
@@ -1063,11 +1050,18 @@ type stringModeStringDecoder struct {
 }
 
 func (decoder *stringModeStringDecoder) Decode(ptr unsafe.Pointer, iter *Iterator) {
+	isNull := iter.WhatIsNext() == NilValue
 	decoder.elemDecoder.Decode(ptr, iter)
+	if isNull || iter.failed() {
+		return
+	}
 	str := *((*string)(ptr))
 	tempIter := decoder.cfg.BorrowIterator([]byte(str))
 	defer decoder.cfg.ReturnIterator(tempIter)
 	*((*string)(ptr)) = tempIter.ReadString()
+	if decoder.cfg.likeStandard && (tempIter.failed() || tempIter.nextToken() != 0) {
+		iter.ReportError("stringModeStringDecoder", "the string does not contain a JSON string")
+	}
 }
 
 type stringModeNumberDecoder struct {

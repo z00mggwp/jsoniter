@@ -39,6 +39,23 @@ type ctx struct {
 	prefix   string
 	encoders map[reflect2.Type]ValEncoder
 	decoders map[reflect2.Type]ValDecoder
+	parents  []reflect2.Type // the structs that embed the one that is described now
+}
+
+func (b *ctx) embeddedIn(parent reflect2.Type) *ctx {
+	embedded := *b
+	embedded.parents = append(append([]reflect2.Type{}, b.parents...), parent)
+	return &embedded
+}
+
+// isEmbeddedIn tells whether a struct embeds itself, directly or through others
+func (b *ctx) isEmbeddedIn(parent, typ reflect2.Type) bool {
+	for _, p := range append([]reflect2.Type{parent}, b.parents...) {
+		if p.RType() == typ.RType() {
+			return true
+		}
+	}
+	return false
 }
 
 func (b *ctx) caseSensitive() bool {

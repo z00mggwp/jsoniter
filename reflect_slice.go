@@ -34,15 +34,20 @@ func (encoder *sliceEncoder) Encode(ptr unsafe.Pointer, stream *Stream) {
 		stream.WriteEmptyArray()
 		return
 	}
+	first := encoder.sliceType.UnsafeGetIndex(ptr, 0)
+	if !stream.enter(first, length) {
+		return
+	}
 	stream.WriteArrayStart()
-	encoder.elemEncoder.Encode(encoder.sliceType.UnsafeGetIndex(ptr, 0), stream)
+	encoder.elemEncoder.Encode(first, stream)
 	for i := 1; i < length; i++ {
 		stream.WriteMore()
 		elemPtr := encoder.sliceType.UnsafeGetIndex(ptr, i)
 		encoder.elemEncoder.Encode(elemPtr, stream)
 	}
 	stream.WriteArrayEnd()
-	if stream.Error != nil && stream.Error != io.EOF {
+	stream.leave(first, length)
+	if stream.Error != nil && stream.Error != io.EOF && stream.addsToError() {
 		stream.Error = fmt.Errorf("%v: %s", encoder.sliceType, stream.Error.Error())
 	}
 }
@@ -68,7 +73,9 @@ func (decoder *sliceDecoder) doDecode(ptr unsafe.Pointer, iter *Iterator) {
 	sliceType := decoder.sliceType
 	if c == 'n' {
 		iter.skipThreeBytes('u', 'l', 'l')
-		sliceType.UnsafeSetNil(ptr)
+		if !iter.failed() {
+			sliceType.UnsafeSetNil(ptr)
+		}
 		return
 	}
 	if c != '[' {

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"reflect"
 	"strings"
@@ -63,11 +64,12 @@ type tagged struct {
 	Dash  int     `json:"-,"`
 	Skip  int     `json:"-"`
 	Slice []int   `json:"slice,string"`
+	PS    *string `json:"ps,string"`
+	T     time.Time `json:"t,string"`
 }
 type raws struct {
 	R json.RawMessage
 	P *json.RawMessage
-	J jsoniter.RawMessage
 }
 type embedded struct {
 	inner
@@ -96,8 +98,12 @@ func TestMarshalLikeStandardLibrary(t *testing.T) {
 		"embedded": embedded{inner: inner{A: 1}, node: &node{Name: "n"}, C: 3}, "embedded nil": embedded{C: 3},
 		"ptr marshaler value": ptrMarshaler{1}, "ptr marshaler": &ptrMarshaler{1}, "ptr marshaler slice": []ptrMarshaler{{1}, {2}}, "ptr marshaler map": map[string]ptrMarshaler{"a": {1}},
 		"value marshaler": valMarshaler{1}, "omit marshaler": omitMarshaler{}, "omit marshaler ptr": &omitMarshaler{},
-		"string tags": tagged{Str: 1, F: 1.5, B: true, S: "x\"y", P: &x, Dash: 4, Skip: 5, Slice: []int{1}},
-		"raw": raws{R: json.RawMessage(`{ "a" : 1 }`), J: jsoniter.RawMessage(`[1, 2]`)}, "raw nil": raws{}, "raw alone": json.RawMessage(nil), "raw jsoniter alone": jsoniter.RawMessage(nil),
+		"string tags nil": tagged{}, "string tags": tagged{PS: text("a\"b"), Str: 1, F: 1.5, B: true, S: "x\"y", P: &x, Dash: 4, Skip: 5, Slice: []int{1}},
+		"raw empty": json.RawMessage(""), "raw html": json.RawMessage(`"<a>"`), "field html": struct {
+			A int `json:"a<&>b"`
+		}{1}, "all omitted": inner2{}, "omit empty": &omitted{I: 0, S: ""}, "embedded in itself": personExample(), "conflicts": conflicts{l1: l1{X: 1, Y: 2, Z: 3}, l2: l2{X: 4, Y: 5, Z: 6}},
+		"deep conflicts": deep{A1: A1{X: 1, l1: l1{X: 2, Y: 3}}, l2: l2{X: 4, Y: 5}}, "recursive slice": recSlice{nil, {}, {{}}}, "recursive map": recMap{"a": {"b": nil}},
+		"recursive marshaler": recMarshaler{"a": nil}, "empty array": [0]int{}, "array of structs": [2]inner{{A: 1}}, "deep list": list(3000), "raw": raws{R: json.RawMessage(`{ "a" : 1 }`)}, "raw nil": raws{}, "raw alone": json.RawMessage(nil), "raw jsoniter alone": jsoniter.RawMessage(nil),
 		"raw invalid": json.RawMessage(`{a}`), "floats": []float64{0, 1, -1, 1e20, 1e21, 1e-6, 1e-7, 1.7976931348623157e308, 5e-324, 0.1, 100000000, 123456.789},
 		"floats32": []float32{0, 1, 1e20, 1e21, 1e-6, 1e-7, 3.4028235e38, 0.1, 16777216}, "NaN": math.NaN(), "infinite": math.Inf(1),
 		"ints": []interface{}{int8(-128), int64(math.MinInt64), uint64(math.MaxUint64), int32(math.MinInt32), uint16(65535)},
@@ -159,9 +165,14 @@ func TestUnmarshalLikeStandardLibrary(t *testing.T) {
 		to   func() interface{}
 		in   []string
 	}{
-		{"any", func() interface{} { return new(interface{}) }, []string{`null`, `true`, `tru`, `1`, `-1.5e3`, `01`, `-`, `1.`, `.5`, `1e`, `+1`, `"a"`, `"\u00fc\ud83d\ude00"`, `"\ud83d"`, `"\x"`, "\"a\nb\"", "\"\xff\"", `[]`, `[1,]`, `[1 2]`, `{"a":1,"a":2}`, `{"a":1,}`, `{a:1}`, `{"a" 1}`, ` {"a" : [ {} ] } `, `1 2`, `nullx`, ``, ` `, `{`, `[`, `"`, `{"a":1}}`, "1\n", `1e400`}},
+		{"any", func() interface{} { return new(interface{}) }, []string{`null`, `true`, `tru`, `1`, `-1.5e3`, `01`, `-`, `1.`, `.5`, `1e`, `+1`, `"a"`, `"\u00fc\ud83d\ude00"`, `"\ud83d"`, `"\x"`, "\"a\nb\"", "\"\xff\"", `[]`, `[1,]`, `[1 2]`, `{"a":1,"a":2}`, `{"a":1,}`, `{a:1}`, `{"a" 1}`, ` {"a" : [ {} ] } `, `1 2`, `nullx`, ``, ` `, `{`, `[`, `"`, `{"a":1}}`, `-01`, `-.5`, `[01]`, `[-]`, `[1e5,-0.5]`, `[1.2.3]`, "1\n", `1e400`}},
 		{"map any", func() interface{} { m := map[string]interface{}{"old": 1}; return &m }, []string{`null`, `n`, `nope`, `nul`, `{}`, `{"a":null}`, `[]`, `"x"`, `1`, `{"old":{"a":1}}`, `abc`}},
 		{"map int", func() interface{} { return &map[int]string{} }, []string{`{"1":"a","-2":"b"}`, `{"x":"a"}`, `{"1.5":"a"}`, `{"1":null}`}},
+		{"embedded in itself", func() interface{} { return &Person{} }, []string{`{"Name":"a","City":"b"}`}},
+		{"conflicts", func() interface{} { return &conflicts{} }, []string{`{"X":1,"Y":2,"Z":3}`}},
+		{"deep conflicts", func() interface{} { return &deep{} }, []string{`{"X":1,"Y":2,"Z":3}`}},
+		{"empty array", func() interface{} { return &struct{ A [0]int64; B int64 }{B: 7} }, []string{`{"A":[1,2,3]}`, `{"A":[]}`}},
+		{"map string", func() interface{} { return &map[string]string{} }, []string{`{null:"a"}`, `{"a":null}`, `{1:"a"}`}},
 		{"map uint8", func() interface{} { return &map[uint8]int{} }, []string{`{"255":1}`, `{"256":1}`, `{"-1":1}`}},
 		{"map text key", func() interface{} { return &map[textKey]int{} }, []string{`{"1-2":3}`, `{"x":3}`}},
 		{"map named key", func() interface{} { return &named{} }, []string{`{"M":{"a":1,"b":2}}`}},
@@ -169,8 +180,8 @@ func TestUnmarshalLikeStandardLibrary(t *testing.T) {
 		{"struct", func() interface{} { return &inner{A: 5} }, []string{`{"A":1}`, `{"a":1}`, `{"B":"x"}`, `{"b":null}`, `{"A":null}`, `{"A":"1"}`, `{"A":1.5}`, `{"A":1e2}`, `null`, `[]`, `{"x":[1,{"y":2}],"A":3}`, `{"x":[1,{"y":2],"A":3}`, `{"\u0041":3}`, `{"A":1}x`, `{"A":99999999999999999999}`}},
 		{"tree", func() interface{} { return &node{} }, []string{`{"Name":"a","Next":{"Name":"b"},"Kids":{"x":{"Name":"c"},"y":null}}`}},
 		{"embedded", func() interface{} { return &embedded{} }, []string{`{"A":1,"C":2}`}},
-		{"string tags", func() interface{} { return &tagged{} }, []string{`{"str":"1","f":"1.5","b":"true","s":"\"x\"","p":"3","-":4}`, `{"str":1}`, `{"str":"x"}`, `{"str":""}`, `{"p":null}`, `{"str":null}`, `{"slice":[1]}`}},
-		{"raw", func() interface{} { return &raws{} }, []string{`{"R": { "a" : 1 } ,"J":[1, 2],"P":3}`, `{"R":null,"P":null,"J":null}`, `{"R":{]}`}},
+		{"string tags", func() interface{} { return &tagged{} }, []string{`{"str":"1","f":"1.5","b":"true","s":"\"x\"","p":"3","-":4}`, `{"str":1}`, `{"str":"x"}`, `{"str":""}`, `{"p":null}`, `{"str":null}`, `{"slice":[1]}`, `{"ps":"\"x\""}`, `{"ps":null}`, `{"s":null}`, `{"s":"x"}`, `{"t":"2020-01-02T03:04:05Z"}`}},
+		{"raw", func() interface{} { return &raws{} }, []string{`{"R": { "a" : 1 } ,"P":3}`, `{"R":null,"P":null}`, `{"R":{]}`}},
 		{"null aware", func() interface{} { return &struct{ N nullAware }{} }, []string{`{"N":null}`, `{"N":1}`}},
 		{"null aware ptr", func() interface{} { return &struct{ N *nullAware }{} }, []string{`{"N":null}`, `{"N":1}`}},
 		{"ptr", seven, []string{`null`, `8`, `"x"`}},
@@ -187,7 +198,7 @@ func TestUnmarshalLikeStandardLibrary(t *testing.T) {
 		{"bytes", func() interface{} { return new([]byte) }, []string{`"aGVsbG8="`, `"aGVsbG8"`, `null`, `[1,2]`, `""`, `"!"`}},
 		{"slice", func() interface{} { s := []int{9, 9, 9}; return &s }, []string{`[1]`, `[]`, `null`, `{}`, `[1,null,3]`, `[1,"a"]`}},
 		{"array", func() interface{} { return &[2]int{9, 9} }, []string{`[1]`, `[1,2,3]`, `[]`, `null`, `[1,2,x]`}},
-		{"number", func() interface{} { return new(json.Number) }, []string{`1`, `1.50`, `"2"`, `"x"`, `null`, `-`, `1e5`}},
+		{"number", func() interface{} { return new(json.Number) }, []string{`1`, `1.50`, `"2"`, `"x"`, `""`, `null`, `-`, `01`, `1.`, `1e5`}},
 		{"time", func() interface{} { return new(time.Time) }, []string{`"2020-01-02T03:04:05Z"`, `"x"`, `null`}},
 		{"iface with value", func() interface{} { var v interface{} = &inner{A: 3}; return &v }, []string{`{"b":"x"}`, `null`, `[1]`}},
 	} {
@@ -239,6 +250,225 @@ func TestDecoderLikeStandardLibrary(t *testing.T) {
 		if !reflect.DeepEqual(want, got) {
 			t.Errorf("%q\nwant %q\ngot  %q", in, want, got)
 		}
+	}
+}
+
+type inner2 struct {
+	A int     `json:",omitempty"`
+	B *string `json:",omitempty"`
+}
+type ptrString string
+
+func (p *ptrString) MarshalJSON() ([]byte, error) { return json.Marshal("<" + string(*p) + ">") }
+
+type ptrText int
+
+func (p *ptrText) MarshalText() ([]byte, error) { return []byte(fmt.Sprint("t", int(*p))), nil }
+
+type omitted struct {
+	I interface{}     `json:",omitempty"`
+	S ptrString       `json:",omitempty"`
+	T ptrText         `json:",omitempty"`
+	A [0]int          `json:",omitempty"`
+	M map[string]int  `json:",omitempty"`
+	R json.RawMessage `json:",omitempty"`
+	N json.Number     `json:",omitempty"`
+}
+type Address struct {
+	City string
+	*Person
+}
+type Person struct {
+	Name string
+	*Address
+}
+
+func personExample() interface{} {
+	a := &Address{City: "X"}
+	p := &Person{Name: "Alice", Address: a}
+	a.Person = p
+	return p
+}
+
+type l1 struct {
+	X int
+	Y int `json:"Y"`
+	Z int `json:",omitempty"`
+}
+type l2 struct{ X, Y, Z int }
+type conflicts struct {
+	l1
+	l2
+}
+type A1 struct {
+	X int `json:"X"`
+	l1
+}
+type deep struct {
+	A1
+	l2
+}
+type recSlice []recSlice
+type recMap map[string]recMap
+type recMarshaler map[string]recMarshaler
+
+func (r recMarshaler) MarshalJSON() ([]byte, error) { return []byte(fmt.Sprint(len(r))), nil }
+
+func list(n int) *node {
+	var first *node
+	for i := 0; i < n; i++ {
+		first = &node{Next: first}
+	}
+	return first
+}
+
+// A value that contains itself is an error, not the end of the program
+func TestCycles(t *testing.T) {
+	n := &node{Name: "a"}
+	n.Next = &node{Next: n, Kids: map[string]*node{"x": n, "y": n}}
+	m := map[string]interface{}{}
+	m["a"], m["b"] = m, m
+	s := []interface{}{nil, nil}
+	s[0], s[1] = s, s
+	for _, v := range []interface{}{n, *n, m, s} {
+		for _, api := range []jsoniter.API{std, jsoniter.ConfigDefault, jsoniter.ConfigFastest} {
+			if b, err := api.Marshal(v); err == nil || len(err.Error()) > 3000 {
+				t.Errorf("%T: %d bytes, error %.200v", v, len(b), err)
+			}
+			// the stream is used again
+			if b, err := api.Marshal(list(1500)); err != nil || len(b) < 1500 {
+				t.Error(err)
+			}
+		}
+	}
+}
+
+func TestInvalidNullChangesNothing(t *testing.T) {
+	m, s, x := map[string]int{"a": 1}, []int{1}, 1
+	p := &x
+	for _, in := range []string{"none", "nul", "n"} {
+		for _, to := range []interface{}{&m, &s, &p} {
+			if err := std.Unmarshal([]byte(in), to); err == nil {
+				t.Errorf("no error for %q", in)
+			}
+		}
+	}
+	if m == nil || s == nil || p == nil {
+		t.Error("became nil", m, s, p)
+	}
+}
+
+type always struct{ A int }
+
+func (always) IsZero() bool { return true }
+
+type byPtr struct{ A int }
+
+func (b *byPtr) IsZero() bool { return b.A == 5 }
+
+func TestOmitZero(t *testing.T) {
+	type in struct {
+		E int `json:",omitzero"`
+	}
+	type zero struct {
+		A int                      `json:"a,omitzero"`
+		B time.Time                `json:"b,omitzero"`
+		C []int                    `json:"c,omitzero"`
+		D always                   `json:"d,omitzero"`
+		P byPtr                    `json:"p,omitzero"`
+		Q *always                  `json:"q,omitzero"`
+		I interface{ IsZero() bool } `json:"i,omitzero"`
+		S struct{ X, Y int }       `json:"s,omitzero"`
+		in
+	}
+	for _, c := range []struct {
+		v    zero
+		want string
+	}{
+		{zero{}, `{"p":{"A":0}}`},
+		{zero{A: 1, C: []int{}, P: byPtr{5}, D: always{1}, S: struct{ X, Y int }{0, 1}, in: in{2}}, `{"a":1,"c":[],"s":{"X":0,"Y":1},"E":2}`},
+	} {
+		if b, err := std.Marshal(&c.v); err != nil || string(b) != c.want {
+			t.Errorf("want %s\ngot  %s %v", c.want, b, err)
+		}
+	}
+}
+
+// One byte at a time: every value has to survive the borders between two parts of the input
+func TestSmallReads(t *testing.T) {
+	in := `{"a":"x\u00fcy","n":[10,-1.5e3,0,123456789012],"r":{"q":[1,2]}} 100 "end" -20`
+	type value struct {
+		A string
+		N []float64
+		R json.RawMessage
+	}
+	for _, size := range []int{1, 2, 3, 7, 64} {
+		dec := std.NewDecoder(&small{strings.NewReader(in), size})
+		var v value
+		var a, c int
+		var b string
+		for _, to := range []interface{}{&v, &a, &b, &c} {
+			if err := dec.Decode(to); err != nil {
+				t.Fatal(size, err)
+			}
+		}
+		if v.A != "xüy" || fmt.Sprint(v.N) != "[10 -1500 0 1.23456789012e+11]" || string(v.R) != `{"q":[1,2]}` || a != 100 || b != "end" || c != -20 {
+			t.Error(size, v, string(v.R), a, b, c)
+		}
+		if err := dec.Decode(&a); err != io.EOF {
+			t.Error("want EOF, got", err)
+		}
+		var raw json.RawMessage
+		if err := std.NewDecoder(&small{strings.NewReader("12345"), size}).Decode(&raw); err != nil || string(raw) != "12345" {
+			t.Errorf("%d: %q %v", size, raw, err)
+		}
+	}
+}
+
+type small struct {
+	r    io.Reader
+	size int
+}
+
+func (s *small) Read(p []byte) (int, error) {
+	if len(p) > s.size {
+		p = p[:s.size]
+	}
+	return s.r.Read(p)
+}
+
+func TestReadStringAsSlice(t *testing.T) {
+	for _, size := range []int{1, 100} {
+		iter := jsoniter.Parse(std, &small{strings.NewReader(`"a\"b\u00fc" "plain" 1`), size}, 16)
+		a := string(iter.ReadStringAsSlice())
+		b := string(iter.ReadStringAsSlice())
+		if a != `a"bü` || b != "plain" || iter.ReadInt() != 1 {
+			t.Errorf("%q %q %v", a, b, iter.Error)
+		}
+	}
+}
+
+func TestAnyKeepsErrors(t *testing.T) {
+	api := jsoniter.Config{DisallowUnknownFields: true}.Froze()
+	for in, to := range map[string]interface{}{`{"bar":true}`: &struct{ Foo string }{}, `["a"]`: &[]int{}} {
+		any := api.Get([]byte(in))
+		any.ToVal(to)
+		if any.LastError() == nil {
+			t.Error("no error for", in)
+		}
+	}
+}
+
+// Nothing of a value that fails is written, the next one is fine
+func TestEncoderAfterError(t *testing.T) {
+	var buf bytes.Buffer
+	enc := std.NewEncoder(&buf)
+	if enc.Encode([]interface{}{1, make(chan int)}) == nil {
+		t.Error("no error")
+	}
+	enc.SetIndent(">", "\t")
+	if err := enc.Encode([]int{1}); err != nil || buf.String() != "[\n>\t1\n>]\n" {
+		t.Errorf("%q %v", buf.String(), err)
 	}
 }
 

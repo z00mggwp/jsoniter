@@ -1,6 +1,7 @@
 package jsoniter
 
 import (
+	"encoding/json"
 	"unicode/utf8"
 )
 
@@ -215,6 +216,22 @@ var safeSet = [utf8.RuneSelf]bool{
 	'\u007f': true,
 }
 
+// Go 1.22 began to write \b and \f, later versions write U+FFFD itself.
+// Do what encoding/json of the version in use does.
+var (
+	escapedBackspace = escapedByStandardLibrary("\b")
+	escapedFormFeed  = escapedByStandardLibrary("\f")
+	escapedInvalid   = escapedByStandardLibrary("\xff")
+)
+
+func escapedByStandardLibrary(s string) string {
+	b, err := json.Marshal(s)
+	if err != nil || len(b) < 3 {
+		return `\ufffd`
+	}
+	return string(b[1 : len(b)-1])
+}
+
 var hex = "0123456789abcdef"
 
 // WriteStringWithHTMLEscaped write string to stream with html special characters escaped
@@ -235,15 +252,15 @@ func (stream *Stream) WriteStringWithHTMLEscaped(s string) {
 		stream.buf = append(stream.buf, '"')
 		return
 	}
-	writeStringSlowPathWithHTMLEscaped(stream, i, s, valLen)
+	writeStringSlowPath(stream, i, s, valLen, &htmlSafeSet)
 }
 
-func writeStringSlowPathWithHTMLEscaped(stream *Stream, i int, s string, valLen int) {
+func writeStringSlowPath(stream *Stream, i int, s string, valLen int, safe *[utf8.RuneSelf]bool) {
 	start := i
 	// for the remaining parts, we process them char by char
 	for i < valLen {
 		if b := s[i]; b < utf8.RuneSelf {
-			if htmlSafeSet[b] {
+			if safe[b] {
 				i++
 				continue
 			}
@@ -259,6 +276,10 @@ func writeStringSlowPathWithHTMLEscaped(stream *Stream, i int, s string, valLen 
 				stream.writeTwoBytes('\\', 'r')
 			case '\t':
 				stream.writeTwoBytes('\\', 't')
+			case '\b':
+				stream.WriteRaw(escapedBackspace)
+			case '\f':
+				stream.WriteRaw(escapedFormFeed)
 			default:
 				// This encodes bytes < 0x20 except for \t, \n and \r.
 				// If escapeHTML is set, it also escapes <, >, and &
@@ -277,7 +298,7 @@ func writeStringSlowPathWithHTMLEscaped(stream *Stream, i int, s string, valLen 
 			if start < i {
 				stream.WriteRaw(s[start:i])
 			}
-			stream.WriteRaw(`\ufffd`)
+			stream.WriteRaw(escapedInvalid)
 			i++
 			start = i
 			continue
@@ -315,7 +336,7 @@ func (stream *Stream) WriteString(s string) {
 	i := 0
 	for ; i < valLen; i++ {
 		c := s[i]
-		if c > 31 && c != '"' && c != '\\' {
+		if c > 31 && c < utf8.RuneSelf && c != '"' && c != '\\' {
 			stream.buf = append(stream.buf, c)
 		} else {
 			break
@@ -325,48 +346,5 @@ func (stream *Stream) WriteString(s string) {
 		stream.buf = append(stream.buf, '"')
 		return
 	}
-	writeStringSlowPath(stream, i, s, valLen)
-}
-
-func writeStringSlowPath(stream *Stream, i int, s string, valLen int) {
-	start := i
-	// for the remaining parts, we process them char by char
-	for i < valLen {
-		if b := s[i]; b < utf8.RuneSelf {
-			if safeSet[b] {
-				i++
-				continue
-			}
-			if start < i {
-				stream.WriteRaw(s[start:i])
-			}
-			switch b {
-			case '\\', '"':
-				stream.writeTwoBytes('\\', b)
-			case '\n':
-				stream.writeTwoBytes('\\', 'n')
-			case '\r':
-				stream.writeTwoBytes('\\', 'r')
-			case '\t':
-				stream.writeTwoBytes('\\', 't')
-			default:
-				// This encodes bytes < 0x20 except for \t, \n and \r.
-				// If escapeHTML is set, it also escapes <, >, and &
-				// because they can lead to security holes when
-				// user-controlled strings are rendered into JSON
-				// and served to some browsers.
-				stream.WriteRaw(`\u00`)
-				stream.writeTwoBytes(hex[b>>4], hex[b&0xF])
-			}
-			i++
-			start = i
-			continue
-		}
-		i++
-		continue
-	}
-	if start < len(s) {
-		stream.WriteRaw(s[start:])
-	}
-	stream.writeByte('"')
+	writeStringSlowPath(stream, i, s, valLen, &safeSet)
 }

@@ -21,7 +21,7 @@ func createEncoderOfJsonRawMessage(ctx *ctx, typ reflect2.Type) ValEncoder {
 
 func createDecoderOfJsonRawMessage(ctx *ctx, typ reflect2.Type) ValDecoder {
 	if typ == jsonRawMessageType {
-		return &jsonRawMessageCodec{}
+		return &jsonRawMessageCodec{keepNull: ctx.likeStandard}
 	}
 	if typ == jsoniterRawMessageType {
 		return &jsoniterRawMessageCodec{}
@@ -30,10 +30,13 @@ func createDecoderOfJsonRawMessage(ctx *ctx, typ reflect2.Type) ValDecoder {
 }
 
 type jsonRawMessageCodec struct {
+	keepNull bool // null becomes the text null, not nil
 }
 
 func (codec *jsonRawMessageCodec) Decode(ptr unsafe.Pointer, iter *Iterator) {
-	if iter.ReadNil() {
+	if codec.keepNull {
+		*((*json.RawMessage)(ptr)) = iter.SkipAndReturnBytes()
+	} else if iter.ReadNil() {
 		*((*json.RawMessage)(ptr)) = nil
 	} else {
 		*((*json.RawMessage)(ptr)) = iter.SkipAndReturnBytes()

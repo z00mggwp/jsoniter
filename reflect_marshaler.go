@@ -1,6 +1,7 @@
 package jsoniter
 
 import (
+	"bytes"
 	"encoding"
 	"encoding/json"
 	"unsafe"
@@ -46,12 +47,12 @@ func createEncoderOfMarshaler(ctx *ctx, typ reflect2.Type) ValEncoder {
 	}
 	ptrType := reflect2.PtrTo(typ)
 	if ctx.prefix != "" && ptrType.Implements(marshalerType) {
-		checkIsEmpty := createCheckIsEmpty(ctx, ptrType)
+		checkIsEmpty := createCheckIsEmpty(ctx, typ)
 		var encoder ValEncoder = &marshalerEncoder{
 			valType:      ptrType,
 			checkIsEmpty: checkIsEmpty,
 		}
-		return &referenceEncoder{encoder}
+		return &referenceEncoder{encoder, checkIsEmpty}
 	}
 	if typ == textMarshalerType {
 		checkIsEmpty := createCheckIsEmpty(ctx, typ)
@@ -72,13 +73,13 @@ func createEncoderOfMarshaler(ctx *ctx, typ reflect2.Type) ValEncoder {
 	}
 	// if prefix is empty, the type is the root type
 	if ctx.prefix != "" && ptrType.Implements(textMarshalerType) {
-		checkIsEmpty := createCheckIsEmpty(ctx, ptrType)
+		checkIsEmpty := createCheckIsEmpty(ctx, typ)
 		var encoder ValEncoder = &textMarshalerEncoder{
 			valType:       ptrType,
 			stringEncoder: ctx.EncoderOf(reflect2.TypeOf("")),
 			checkIsEmpty:  checkIsEmpty,
 		}
-		return &referenceEncoder{encoder}
+		return &referenceEncoder{encoder, checkIsEmpty}
 	}
 	return nil
 }
@@ -99,13 +100,7 @@ func (encoder *marshalerEncoder) Encode(ptr unsafe.Pointer, stream *Stream) {
 	if err != nil {
 		stream.Error = err
 	} else {
-		// html escape was already done by jsoniter
-		// but the extra '\n' should be trimed
-		l := len(bytes)
-		if l > 0 && bytes[l-1] == '\n' {
-			bytes = bytes[:l-1]
-		}
-		stream.Write(bytes)
+		stream.writeMarshaled(bytes)
 	}
 }
 
@@ -127,7 +122,7 @@ func (encoder *directMarshalerEncoder) Encode(ptr unsafe.Pointer, stream *Stream
 	if err != nil {
 		stream.Error = err
 	} else {
-		stream.Write(bytes)
+		stream.writeMarshaled(bytes)
 	}
 }
 
@@ -222,4 +217,28 @@ func (decoder *textUnmarshalerDecoder) Decode(ptr unsafe.Pointer, iter *Iterator
 	if err != nil {
 		iter.ReportError("textUnmarshalerDecoder", err.Error())
 	}
+}
+
+// writeMarshaled writes what MarshalJSON has returned
+func (stream *Stream) writeMarshaled(data []byte) {
+	if !stream.cfg.likeStandard {
+		// the extra '\n' of an Encoder should be trimmed
+		if l := len(data); l > 0 && data[l-1] == '\n' {
+			data = data[:l-1]
+		}
+		stream.Write(data)
+		return
+	}
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, data); err != nil {
+		stream.Error = err
+		return
+	}
+	data = compact.Bytes()
+	if stream.cfg.configBeforeFrozen.EscapeHTML && bytes.IndexAny(data, "<>&\u2028\u2029") >= 0 {
+		var escaped bytes.Buffer
+		json.HTMLEscape(&escaped, data)
+		data = escaped.Bytes()
+	}
+	stream.Write(data)
 }

@@ -13,6 +13,7 @@ type Stream struct {
 	Error      error
 	indention  int
 	Attachment interface{} // open for customized encoder
+	nesting    *nesting
 }
 
 // NewStream create new stream instance.
@@ -152,7 +153,11 @@ func (stream *Stream) WriteObjectStart() {
 
 // WriteObjectField write "field": with possible indention
 func (stream *Stream) WriteObjectField(field string) {
-	stream.WriteString(field)
+	if stream.cfg.configBeforeFrozen.EscapeHTML {
+		stream.WriteStringWithHTMLEscaped(field)
+	} else {
+		stream.WriteString(field)
+	}
 	if stream.indention > 0 {
 		stream.writeTwoBytes(':', ' ')
 	} else {
@@ -165,6 +170,11 @@ func (stream *Stream) WriteObjectEnd() {
 	stream.writeIndention(stream.cfg.indentionStep)
 	stream.indention -= stream.cfg.indentionStep
 	stream.writeByte('}')
+}
+
+// WriteEmptyString write ""
+func (stream *Stream) WriteEmptyString() {
+	stream.writeTwoBytes('"', '"')
 }
 
 // WriteEmptyObject write {}

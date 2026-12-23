@@ -2,6 +2,7 @@ package jsoniter
 
 import (
 	"encoding/json"
+	"fmt"
 	"github.com/modern-go/reflect2"
 	"strconv"
 	"unsafe"
@@ -61,12 +62,17 @@ type jsonNumberCodec struct {
 func (codec *jsonNumberCodec) Decode(ptr unsafe.Pointer, iter *Iterator) {
 	switch iter.WhatIsNext() {
 	case StringValue:
-		*((*json.Number)(ptr)) = json.Number(iter.ReadString())
+		str := iter.ReadString()
+		if iter.cfg.likeStandard && !iter.failed() && !isValidNumber(str) {
+			iter.ReportError("read number", "invalid number in a string")
+			return
+		}
+		*((*json.Number)(ptr)) = json.Number(str)
 	case NilValue:
 		iter.skipFourBytes('n', 'u', 'l', 'l')
 		*((*json.Number)(ptr)) = ""
 	default:
-		*((*json.Number)(ptr)) = json.Number([]byte(iter.readNumberAsString()))
+		*((*json.Number)(ptr)) = json.Number(iter.ReadNumber())
 	}
 }
 
@@ -74,6 +80,8 @@ func (codec *jsonNumberCodec) Encode(ptr unsafe.Pointer, stream *Stream) {
 	number := *((*json.Number)(ptr))
 	if len(number) == 0 {
 		stream.writeByte('0')
+	} else if stream.cfg.likeStandard && !isValidNumber(string(number)) {
+		stream.Error = fmt.Errorf("invalid number literal %q", string(number))
 	} else {
 		stream.WriteRaw(string(number))
 	}
@@ -89,12 +97,17 @@ type jsoniterNumberCodec struct {
 func (codec *jsoniterNumberCodec) Decode(ptr unsafe.Pointer, iter *Iterator) {
 	switch iter.WhatIsNext() {
 	case StringValue:
-		*((*Number)(ptr)) = Number(iter.ReadString())
+		str := iter.ReadString()
+		if iter.cfg.likeStandard && !iter.failed() && !isValidNumber(str) {
+			iter.ReportError("read number", "invalid number in a string")
+			return
+		}
+		*((*Number)(ptr)) = Number(str)
 	case NilValue:
 		iter.skipFourBytes('n', 'u', 'l', 'l')
 		*((*Number)(ptr)) = ""
 	default:
-		*((*Number)(ptr)) = Number([]byte(iter.readNumberAsString()))
+		*((*Number)(ptr)) = Number(iter.ReadNumber())
 	}
 }
 
@@ -102,6 +115,8 @@ func (codec *jsoniterNumberCodec) Encode(ptr unsafe.Pointer, stream *Stream) {
 	number := *((*Number)(ptr))
 	if len(number) == 0 {
 		stream.writeByte('0')
+	} else if stream.cfg.likeStandard && !isValidNumber(string(number)) {
+		stream.Error = fmt.Errorf("invalid number literal %q", string(number))
 	} else {
 		stream.WriteRaw(string(number))
 	}

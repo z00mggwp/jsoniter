@@ -3,10 +3,19 @@ package jsoniter
 import (
 	"fmt"
 	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // ReadString read string from iterator
 func (iter *Iterator) ReadString() (ret string) {
+	ret = iter.readString()
+	if iter.cfg.likeStandard && !utf8.ValidString(ret) {
+		return string([]rune(ret)) // every invalid byte becomes U+FFFD
+	}
+	return ret
+}
+
+func (iter *Iterator) readString() (ret string) {
 	c := iter.nextToken()
 	if c == '"' {
 		for i := iter.head; i < iter.tail; i++ {
@@ -117,27 +126,18 @@ func (iter *Iterator) ReadStringAsSlice() (ret []byte) {
 	c := iter.nextToken()
 	if c == '"' {
 		for i := iter.head; i < iter.tail; i++ {
-			// require ascii string and no escape
-			// for: field name, base64, number
 			if iter.buf[i] == '"' {
 				// fast path: reuse the underlying buffer
 				ret = iter.buf[iter.head:i]
 				iter.head = i + 1
 				return ret
 			}
-		}
-		readLen := iter.tail - iter.head
-		copied := make([]byte, readLen, readLen*2)
-		copy(copied, iter.buf[iter.head:iter.tail])
-		iter.head = iter.tail
-		for iter.Error == nil {
-			c := iter.readByte()
-			if c == '"' {
-				return copied
+			if iter.buf[i] == '\\' {
+				break
 			}
-			copied = append(copied, c)
 		}
-		return copied
+		// there are escapes, or the string continues in the next part of the input
+		return []byte(iter.readStringSlowPath())
 	}
 	iter.ReportError("ReadStringAsSlice", `expects " or n, but found `+string([]byte{c}))
 	return

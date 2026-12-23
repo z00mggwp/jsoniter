@@ -347,11 +347,14 @@ func describeStruct(ctx *ctx, typ reflect2.Type) *StructDescriptor {
 		tagParts := strings.Split(tag, ",")
 		if field.Anonymous() && (tag == "" || tagParts[0] == "") {
 			if field.Type().Kind() == reflect.Struct {
-				structDescriptor := describeStruct(ctx, field.Type())
+				if ctx.isEmbeddedIn(typ, field.Type()) {
+					continue
+				}
+				structDescriptor := describeStruct(ctx.embeddedIn(typ), field.Type())
 				for _, binding := range structDescriptor.Fields {
 					binding.levels = append([]int{i}, binding.levels...)
-					omitempty := binding.Encoder.(*structFieldEncoder).omitempty
-					binding.Encoder = &structFieldEncoder{field, binding.Encoder, omitempty}
+					inner := binding.Encoder.(*structFieldEncoder)
+					binding.Encoder = &structFieldEncoder{field, inner, inner.omitempty, inner.IsZero}
 					binding.Decoder = &structFieldDecoder{field, binding.Decoder}
 					embeddedBindings = append(embeddedBindings, binding)
 				}
@@ -359,12 +362,17 @@ func describeStruct(ctx *ctx, typ reflect2.Type) *StructDescriptor {
 			} else if field.Type().Kind() == reflect.Ptr {
 				ptrType := field.Type().(*reflect2.UnsafePtrType)
 				if ptrType.Elem().Kind() == reflect.Struct {
-					structDescriptor := describeStruct(ctx, ptrType.Elem())
+					if ctx.isEmbeddedIn(typ, ptrType.Elem()) {
+						// the fields are hidden by the same ones further up
+						continue
+					}
+					structDescriptor := describeStruct(ctx.embeddedIn(typ), ptrType.Elem())
 					for _, binding := range structDescriptor.Fields {
 						binding.levels = append([]int{i}, binding.levels...)
-						omitempty := binding.Encoder.(*structFieldEncoder).omitempty
-						binding.Encoder = &dereferenceEncoder{binding.Encoder}
-						binding.Encoder = &structFieldEncoder{field, binding.Encoder, omitempty}
+						inner := binding.Encoder.(*structFieldEncoder)
+						binding.Encoder = &structFieldEncoder{field, &dereferenceEncoder{inner}, inner.omitempty, func(ptr unsafe.Pointer) bool {
+							return inner.IsZero(*(*unsafe.Pointer)(ptr))
+						}}
 						binding.Decoder = &dereferenceDecoder{ptrType.Elem(), binding.Decoder}
 						binding.Decoder = &structFieldDecoder{field, binding.Decoder}
 						embeddedBindings = append(embeddedBindings, binding)
@@ -440,25 +448,57 @@ func (bindings sortableBindings) Swap(i, j int) {
 	bindings[i], bindings[j] = bindings[j], bindings[i]
 }
 
+// useStringMode encodes and decodes a field with the option "string" of the tag.
+// As in encoding/json it only means something for strings, numbers, booleans and pointers to them.
+func useStringMode(binding *Binding, cfg *frozenConfig) {
+	typ := binding.Field.Type()
+	optionalEncoder, isOptionalEncoder := binding.Encoder.(*OptionalEncoder)
+	isPtr := typ.Kind() == reflect.Ptr
+	if isPtr {
+		typ = typ.(*reflect2.UnsafePtrType).Elem()
+	}
+	switch typ.Kind() {
+	case reflect.String:
+		if !isPtr {
+			binding.Decoder = &stringModeStringDecoder{binding.Decoder, cfg}
+			binding.Encoder = &stringModeStringEncoder{binding.Encoder, cfg}
+			return
+		}
+		if decoder, ok := binding.Decoder.(*OptionalDecoder); ok {
+			binding.Decoder = &OptionalDecoder{decoder.ValueType, &stringModeStringDecoder{decoder.ValueDecoder, cfg}}
+		}
+		if isOptionalEncoder {
+			binding.Encoder = &OptionalEncoder{&stringModeStringEncoder{optionalEncoder.ValueEncoder, cfg}}
+		}
+	case reflect.Bool, reflect.Float32, reflect.Float64, reflect.Uintptr,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		binding.Decoder = &stringModeNumberDecoder{binding.Decoder}
+		if isPtr && isOptionalEncoder {
+			// null has no quotes
+			binding.Encoder = &OptionalEncoder{&stringModeNumberEncoder{optionalEncoder.ValueEncoder}}
+		} else {
+			binding.Encoder = &stringModeNumberEncoder{binding.Encoder}
+		}
+	}
+}
+
 func processTags(structDescriptor *StructDescriptor, cfg *frozenConfig) {
 	for _, binding := range structDescriptor.Fields {
 		shouldOmitEmpty := false
+		var isZero func(unsafe.Pointer) bool
 		tagParts := strings.Split(binding.Field.Tag().Get(cfg.getTagKey()), ",")
 		for _, tagPart := range tagParts[1:] {
 			if tagPart == "omitempty" {
 				shouldOmitEmpty = true
 			} else if tagPart == "string" {
-				if binding.Field.Type().Kind() == reflect.String {
-					binding.Decoder = &stringModeStringDecoder{binding.Decoder, cfg}
-					binding.Encoder = &stringModeStringEncoder{binding.Encoder, cfg}
-				} else {
-					binding.Decoder = &stringModeNumberDecoder{binding.Decoder}
-					binding.Encoder = &stringModeNumberEncoder{binding.Encoder}
-				}
+				useStringMode(binding, cfg)
+			} else if tagPart == "omitzero" {
+				isZero = zeroCheckOf(binding.Field.Type())
 			}
 		}
 		binding.Decoder = &structFieldDecoder{binding.Field, binding.Decoder}
-		binding.Encoder = &structFieldEncoder{binding.Field, binding.Encoder, shouldOmitEmpty}
+		binding.Encoder = &structFieldEncoder{binding.Field, binding.Encoder, shouldOmitEmpty, isZero}
 	}
 }
 

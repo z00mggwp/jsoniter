@@ -2,6 +2,7 @@ package jsoniter
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 )
 
@@ -62,17 +63,20 @@ type Decoder struct {
 
 // Decode decode JSON into interface{}
 func (adapter *Decoder) Decode(obj interface{}) error {
-	if adapter.iter.head == adapter.iter.tail && adapter.iter.reader != nil {
-		if !adapter.iter.loadMore() {
-			return io.EOF
-		}
+	iter := adapter.iter
+	if iter.failed() {
+		return iter.Error
 	}
-	adapter.iter.ReadVal(obj)
-	err := adapter.iter.Error
-	if err == io.EOF {
-		return nil
+	// white space after the last value is not a value
+	if c := iter.nextToken(); c == 0 && iter.Error != nil {
+		return iter.Error
 	}
-	return adapter.iter.Error
+	iter.unreadByte()
+	iter.ReadVal(obj)
+	if iter.failed() {
+		return iter.Error
+	}
+	return nil
 }
 
 // More is there more?
@@ -119,21 +123,40 @@ func NewEncoder(writer io.Writer) *Encoder {
 
 // Encoder same as json.Encoder
 type Encoder struct {
-	stream *Stream
+	stream         *Stream
+	prefix, indent string
 }
 
 // Encode encode interface{} as JSON to io.Writer
 func (adapter *Encoder) Encode(val interface{}) error {
-	adapter.stream.WriteVal(val)
-	adapter.stream.WriteRaw("\n")
-	adapter.stream.Flush()
-	return adapter.stream.Error
+	target := adapter.stream
+	if target.Error != nil { // writing has failed before
+		return target.Error
+	}
+	// Nothing is written when the value cannot be encoded
+	stream := target.cfg.BorrowStream(nil)
+	defer target.cfg.ReturnStream(stream)
+	stream.WriteVal(val)
+	if stream.Error != nil {
+		return stream.Error
+	}
+	data := stream.Buffer()
+	if adapter.prefix != "" || adapter.indent != "" {
+		var indented bytes.Buffer
+		if err := json.Indent(&indented, data, adapter.prefix, adapter.indent); err != nil {
+			return err
+		}
+		data = indented.Bytes()
+	}
+	target.buf = append(append(target.buf, data...), '\n')
+	return target.Flush()
 }
 
-// SetIndent set the indention. Prefix is not supported
+// SetIndent sets the prefix and the indention of every line, as json.Encoder does
 func (adapter *Encoder) SetIndent(prefix, indent string) {
+	adapter.prefix, adapter.indent = prefix, indent
 	config := adapter.stream.cfg.configBeforeFrozen
-	config.IndentionStep = len(indent)
+	config.IndentionStep = 0
 	adapter.stream.cfg = config.frozeWithCacheReuse(adapter.stream.cfg.extraExtensions)
 }
 

@@ -1,6 +1,7 @@
 package jsoniter
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"reflect"
@@ -80,6 +81,9 @@ type frozenConfig struct {
 	streamPool                    *sync.Pool
 	iteratorPool                  *sync.Pool
 	caseSensitive                 bool
+	// true for ConfigCompatibleWithStandardLibrary: the results of marshalers are checked and
+	// compacted, invalid numbers are errors, invalid UTF-8 is replaced
+	likeStandard bool
 }
 
 func (cfg *frozenConfig) initCache() {
@@ -134,6 +138,7 @@ func (cfg Config) Froze() API {
 		onlyTaggedField:               cfg.OnlyTaggedField,
 		disallowUnknownFields:         cfg.DisallowUnknownFields,
 		caseSensitive:                 cfg.CaseSensitive,
+		likeStandard:                  cfg.ValidateJsonRawMessage,
 	}
 	api.streamPool = &sync.Pool{
 		New: func() interface{} {
@@ -182,14 +187,11 @@ func (cfg Config) frozeWithCacheReuse(extraExtensions []Extension) *frozenConfig
 func (cfg *frozenConfig) validateJsonRawMessage(extension EncoderExtension) {
 	encoder := &funcEncoder{func(ptr unsafe.Pointer, stream *Stream) {
 		rawMessage := *(*json.RawMessage)(ptr)
-		iter := cfg.BorrowIterator([]byte(rawMessage))
-		defer cfg.ReturnIterator(iter)
-		iter.Read()
-		if iter.Error != nil && iter.Error != io.EOF {
-			stream.WriteRaw("null")
-		} else {
-			stream.WriteRaw(string(rawMessage))
+		if rawMessage == nil {
+			stream.WriteNil()
+			return
 		}
+		stream.writeMarshaled(rawMessage)
 	}, func(ptr unsafe.Pointer) bool {
 		return len(*((*json.RawMessage)(ptr))) == 0
 	}}
@@ -307,17 +309,20 @@ func (cfg *frozenConfig) Marshal(v interface{}) ([]byte, error) {
 }
 
 func (cfg *frozenConfig) MarshalIndent(v interface{}, prefix, indent string) ([]byte, error) {
-	if prefix != "" {
-		panic("prefix is not supported")
+	if cfg.indentionStep != 0 {
+		newCfg := cfg.configBeforeFrozen
+		newCfg.IndentionStep = 0
+		cfg = newCfg.frozeWithCacheReuse(cfg.extraExtensions)
 	}
-	for _, r := range indent {
-		if r != ' ' {
-			panic("indent can only be space")
-		}
+	data, err := cfg.Marshal(v)
+	if err != nil {
+		return nil, err
 	}
-	newCfg := cfg.configBeforeFrozen
-	newCfg.IndentionStep = len(indent)
-	return newCfg.frozeWithCacheReuse(cfg.extraExtensions).Marshal(v)
+	var indented bytes.Buffer
+	if err := json.Indent(&indented, data, prefix, indent); err != nil {
+		return nil, err
+	}
+	return indented.Bytes(), nil
 }
 
 func (cfg *frozenConfig) UnmarshalFromString(str string, v interface{}) error {
@@ -359,7 +364,7 @@ func (cfg *frozenConfig) Unmarshal(data []byte, v interface{}) error {
 
 func (cfg *frozenConfig) NewEncoder(writer io.Writer) *Encoder {
 	stream := NewStream(cfg, writer, 512)
-	return &Encoder{stream}
+	return &Encoder{stream: stream}
 }
 
 func (cfg *frozenConfig) NewDecoder(reader io.Reader) *Decoder {
@@ -371,5 +376,9 @@ func (cfg *frozenConfig) Valid(data []byte) bool {
 	iter := cfg.BorrowIterator(data)
 	defer cfg.ReturnIterator(iter)
 	iter.Skip()
-	return iter.Error == nil
+	if iter.failed() {
+		return false
+	}
+	// only white space may follow
+	return iter.nextToken() == 0 && iter.Error == io.EOF
 }
