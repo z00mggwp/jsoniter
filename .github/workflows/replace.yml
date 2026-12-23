@@ -1,0 +1,30 @@
+name: Works with a replace line
+on:
+  push: { tags: ['v*'] }
+  workflow_dispatch: { inputs: { version: { required: true } } }
+jobs:
+  replace:
+    runs-on: ubuntu-latest
+    env: { V: '${{ inputs.version || github.ref_name }}', GOPROXY: direct, GONOSUMDB: 'github.com/z00mggwp/*' }
+    steps:
+      - uses: actions/setup-go@v5
+        with: { go-version: stable, cache: false }
+      - run: |
+          go mod init example.com/app
+          cat > main.go <<'E'
+          package main
+
+          import (
+          	"fmt"
+
+          	jsoniter "github.com/json-iterator/go"
+          )
+
+          func main() {
+          	b, err := jsoniter.ConfigCompatibleWithStandardLibrary.MarshalIndent(map[string]map[string]int{"a": {"b": 1}}, "", "\t")
+          	fmt.Println(string(b), err)
+          }
+          E
+          go mod edit -replace "github.com/json-iterator/go=github.com/z00mggwp/jsoniter@$V"
+          go mod tidy
+          test "$(go run .)" = "$(printf '{\n\t"a": {\n\t\t"b": 1\n\t}\n} <nil>')"
