@@ -349,35 +349,35 @@ func (iter *Iterator) ReadNumber() (ret json.Number) {
 // isValidNumber tells whether the text is a number of JSON
 func isValidNumber(s string) bool {
 	i := 0
-	digits := func() bool {
-		start := i
-		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
-			i++
-		}
-		return i > start
-	}
 	if i < len(s) && s[i] == '-' {
 		i++
 	}
-	if i < len(s) && s[i] == '0' {
-		i++
-	} else if !digits() {
+	start := i
+	i = skipDigits(s, i)
+	if i == start || s[start] == '0' && i > start+1 {
 		return false
 	}
 	if i < len(s) && s[i] == '.' {
-		i++
-		if !digits() {
+		start = i + 1
+		if i = skipDigits(s, start); i == start {
 			return false
 		}
 	}
 	if i < len(s) && (s[i] == 'e' || s[i] == 'E') {
-		i++
-		if i < len(s) && (s[i] == '+' || s[i] == '-') {
-			i++
+		start = i + 1
+		if start < len(s) && (s[start] == '+' || s[start] == '-') {
+			start++
 		}
-		if !digits() {
+		if i = skipDigits(s, start); i == start {
 			return false
 		}
 	}
 	return i == len(s)
+}
+
+func skipDigits(s string, i int) int {
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		i++
+	}
+	return i
 }

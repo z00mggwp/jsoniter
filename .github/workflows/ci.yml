@@ -18,7 +18,7 @@ jobs:
         if: matrix.go == 'stable' && matrix.arch == 'amd64'
       - run: go test ./...
         if: always()
-      - run: go test -tags jsoniter_sloppy . ./misc_tests ./value_tests
+      - run: go test -tags jsoniter_sloppy . ./misc_tests ./api_tests
         if: always() && matrix.go == 'stable'
       - run: go test -race ./...
         if: always() && matrix.arch != '386'

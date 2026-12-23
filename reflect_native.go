@@ -206,7 +206,8 @@ type stringCodec struct {
 }
 
 func (codec *stringCodec) Decode(ptr unsafe.Pointer, iter *Iterator) {
-	if iter.WhatIsNext() == NilValue {
+	isQuote := iter.head < iter.tail && iter.buf[iter.head] == '"'
+	if !isQuote && iter.WhatIsNext() == NilValue {
 		iter.ReadNil() // null changes nothing
 		return
 	}

@@ -8,21 +8,17 @@ import (
 
 // ReadString read string from iterator
 func (iter *Iterator) ReadString() (ret string) {
-	ret = iter.readString()
-	if iter.cfg.likeStandard && !utf8.ValidString(ret) {
-		return string([]rune(ret)) // every invalid byte becomes U+FFFD
-	}
-	return ret
-}
-
-func (iter *Iterator) readString() (ret string) {
 	c := iter.nextToken()
 	if c == '"' {
+		var seen byte
 		for i := iter.head; i < iter.tail; i++ {
 			c := iter.buf[i]
 			if c == '"' {
 				ret = string(iter.buf[iter.head:i])
 				iter.head = i + 1
+				if seen >= utf8.RuneSelf {
+					return iter.validUTF8(ret)
+				}
 				return ret
 			} else if c == '\\' {
 				break
@@ -31,14 +27,23 @@ func (iter *Iterator) readString() (ret string) {
 					fmt.Sprintf(`invalid control character found: %d`, c))
 				return
 			}
+			seen |= c
 		}
-		return iter.readStringSlowPath()
+		return iter.validUTF8(iter.readStringSlowPath())
 	} else if c == 'n' {
 		iter.skipThreeBytes('u', 'l', 'l')
 		return ""
 	}
 	iter.ReportError("ReadString", `expects " or n, but found `+string([]byte{c}))
 	return
+}
+
+// validUTF8 replaces every invalid byte with U+FFFD if encoding/json is followed closely
+func (iter *Iterator) validUTF8(s string) string {
+	if iter.cfg.likeStandard && !utf8.ValidString(s) {
+		return string([]rune(s))
+	}
+	return s
 }
 
 func (iter *Iterator) readStringSlowPath() (ret string) {
