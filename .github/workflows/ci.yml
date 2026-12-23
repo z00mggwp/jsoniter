@@ -1,0 +1,21 @@
+name: CI
+on: [push, pull_request]
+jobs:
+  test:
+    name: Go ${{ matrix.go }} ${{ matrix.arch }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ['1.18', '1.23', '1.24', stable]
+        arch: [amd64, '386', arm64]
+    env: { GOARCH: '${{ matrix.arch }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: '${{ matrix.go }}', cache: false }
+      - run: go test ./...
+      - run: go test -race ./...
+        if: always() && matrix.arch != '386'
+      - run: go test -gcflags=all=-d=checkptr ./...
+        if: always() && matrix.arch != '386'
