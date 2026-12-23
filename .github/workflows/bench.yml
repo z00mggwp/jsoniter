@@ -22,3 +22,22 @@ jobs:
             ./$v.test -test.run '^$' -test.bench . -test.benchtime 60ms >> $v.txt
           done; done
           go run golang.org/x/perf/cmd/benchstat@latest old.txt new.txt
+  # What the tests say about the original code. Every test on its own, because some end the program.
+  original:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: new }
+      - uses: actions/checkout@v4
+        with: { path: old, repository: json-iterator/go, ref: v1.1.12 }
+      - uses: actions/setup-go@v5
+        with: { go-version: stable, cache: false }
+      - run: |
+          mkdir old/compat_tests
+          cp new/compat_tests/std_test.go old/compat_tests/
+          cd old && go test -c -o ../old.test ./compat_tests
+          for t in $(../old.test -test.list 'Test.*' | grep -v LikeStandardLibrary) \
+            'TestMarshalLikeStandardLibrary/^embedded_in' 'TestMarshalLikeStandardLibrary/^(conflicts|deep_conflicts|string_tags|string_tags_nil|omit_empty|bad_utf8|empty_map|raw_invalid)$' \
+            'TestUnmarshalLikeStandardLibrary/^(conflicts|deep|empty_array|uint|number|array|string_null|map_string)' TestDecoderLikeStandardLibrary; do
+            echo "##### $t"; timeout 60 ../old.test -test.run "$t" 2>&1 | cut -c1-220 | head -60 || true
+          done
