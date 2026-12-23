@@ -1,3 +1,5 @@
+> **Note:** This fork is no longer actively maintained. The code and releases stay available.
+
 [![CI](https://github.com/z00mggwp/jsoniter/actions/workflows/ci.yml/badge.svg)](https://github.com/z00mggwp/jsoniter/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
