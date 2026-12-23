@@ -32,6 +32,8 @@ func (iter *Iterator) ReadBool() (ret bool) {
 // SkipAndReturnBytes skip next JSON element, and return its content as []byte.
 // The []byte can be kept, it is a copy of data.
 func (iter *Iterator) SkipAndReturnBytes() []byte {
+	iter.nextToken() // white space before the value does not belong to it
+	iter.unreadByte()
 	iter.startCapture(iter.head)
 	iter.Skip()
 	return iter.stopCapture()

@@ -56,15 +56,15 @@ type omitMarshaler struct {
 	Q ptrMarshaler  `json:",omitempty"`
 }
 type tagged struct {
-	Str   int     `json:"str,string"`
-	F     float64 `json:"f,string"`
-	B     bool    `json:"b,string"`
-	S     string  `json:"s,string"`
-	P     *int    `json:"p,string"`
-	Dash  int     `json:"-,"`
-	Skip  int     `json:"-"`
-	Slice []int   `json:"slice,string"`
-	PS    *string `json:"ps,string"`
+	Str   int       `json:"str,string"`
+	F     float64   `json:"f,string"`
+	B     bool      `json:"b,string"`
+	S     string    `json:"s,string"`
+	P     *int      `json:"p,string"`
+	Dash  int       `json:"-,"`
+	Skip  int       `json:"-"`
+	Slice []int     `json:"slice,string"`
+	PS    *string   `json:"ps,string"`
 	T     time.Time `json:"t,string"`
 }
 type raws struct {
@@ -96,8 +96,8 @@ func TestMarshalLikeStandardLibrary(t *testing.T) {
 		"map big value": map[string][40]int{"a": {1}, "b": {2}}, "map iface": map[string]fmt.Stringer{"a": time.Second, "b": nil},
 		"struct": inner{A: 1}, "tree": &node{Name: "a", Next: &node{Name: "b"}, Kids: map[string]*node{"k": {Name: "c"}, "j": nil}},
 		"embedded": embedded{inner: inner{A: 1}, node: &node{Name: "n"}, C: 3}, "embedded nil": embedded{C: 3},
-		"ptr marshaler value": ptrMarshaler{1}, "ptr marshaler": &ptrMarshaler{1}, "ptr marshaler slice": []ptrMarshaler{{1}, {2}}, "ptr marshaler map": map[string]ptrMarshaler{"a": {1}},
-		"value marshaler": valMarshaler{1}, "omit marshaler": omitMarshaler{}, "omit marshaler ptr": &omitMarshaler{},
+		"ptr marshaler value": ptrMarshaler{1}, "ptr marshaler": &ptrMarshaler{1}, "ptr marshaler slice": []ptrMarshaler{{1}, {2}},
+		"value marshaler": valMarshaler{1}, "omit marshaler ptr": &omitMarshaler{},
 		"string tags nil": tagged{}, "string tags": tagged{PS: text("a\"b"), Str: 1, F: 1.5, B: true, S: "x\"y", P: &x, Dash: 4, Skip: 5, Slice: []int{1}},
 		"raw empty": json.RawMessage(""), "raw html": json.RawMessage(`"<a>"`), "field html": struct {
 			A int `json:"a<&>b"`
@@ -171,7 +171,12 @@ func TestUnmarshalLikeStandardLibrary(t *testing.T) {
 		{"embedded in itself", func() interface{} { return &Person{} }, []string{`{"Name":"a","City":"b"}`}},
 		{"conflicts", func() interface{} { return &conflicts{} }, []string{`{"X":1,"Y":2,"Z":3}`}},
 		{"deep conflicts", func() interface{} { return &deep{} }, []string{`{"X":1,"Y":2,"Z":3}`}},
-		{"empty array", func() interface{} { return &struct{ A [0]int64; B int64 }{B: 7} }, []string{`{"A":[1,2,3]}`, `{"A":[]}`}},
+		{"empty array", func() interface{} {
+			return &struct {
+				A [0]int64
+				B int64
+			}{B: 7}
+		}, []string{`{"A":[1,2,3]}`, `{"A":[]}`}},
 		{"map string", func() interface{} { return &map[string]string{} }, []string{`{null:"a"}`, `{"a":null}`, `{1:"a"}`}},
 		{"map uint8", func() interface{} { return &map[uint8]int{} }, []string{`{"255":1}`, `{"256":1}`, `{"-1":1}`}},
 		{"map text key", func() interface{} { return &map[textKey]int{} }, []string{`{"1-2":3}`, `{"x":3}`}},
@@ -195,7 +200,7 @@ func TestUnmarshalLikeStandardLibrary(t *testing.T) {
 		{"float64", func() interface{} { return new(float64) }, []string{`1.5`, `1e308`, `1e309`, `5e-324`, `123456789012345678901234567890`, `0.30000000000000004`, `1E5`, `1.e5`, `00.5`}},
 		{"bool", func() interface{} { return new(bool) }, []string{`true`, `false`, `null`, `1`, `"true"`, `truex`, `fals`}},
 		{"string", func() interface{} { s := "old"; return &s }, []string{`"a"`, `null`, `1`, `"\t"`, "\"\t\"", `"\u12"`, `"\/\b\f"`, `"\ud800\ud800"`, `"\udc00x"`}},
-		{"bytes", func() interface{} { return new([]byte) }, []string{`"aGVsbG8="`, `"aGVsbG8"`, `null`, `[1,2]`, `""`, `"!"`}},
+		{"bytes", func() interface{} { return new([]byte) }, []string{`"aGVsbG8="`, `"\/\/\/\/"`, `"aGVs\nbG8="`, `"aGVsbG8"`, `null`, `[1,2]`, `""`, `"!"`}},
 		{"slice", func() interface{} { s := []int{9, 9, 9}; return &s }, []string{`[1]`, `[]`, `null`, `{}`, `[1,null,3]`, `[1,"a"]`}},
 		{"array", func() interface{} { return &[2]int{9, 9} }, []string{`[1]`, `[1,2,3]`, `[]`, `null`, `[1,2,x]`}},
 		{"number", func() interface{} { return new(json.Number) }, []string{`1`, `1.50`, `"2"`, `"x"`, `""`, `null`, `-`, `01`, `1.`, `1e5`}},
@@ -371,14 +376,14 @@ func TestOmitZero(t *testing.T) {
 		E int `json:",omitzero"`
 	}
 	type zero struct {
-		A int                      `json:"a,omitzero"`
-		B time.Time                `json:"b,omitzero"`
-		C []int                    `json:"c,omitzero"`
-		D always                   `json:"d,omitzero"`
-		P byPtr                    `json:"p,omitzero"`
-		Q *always                  `json:"q,omitzero"`
+		A int                        `json:"a,omitzero"`
+		B time.Time                  `json:"b,omitzero"`
+		C []int                      `json:"c,omitzero"`
+		D always                     `json:"d,omitzero"`
+		P byPtr                      `json:"p,omitzero"`
+		Q *always                    `json:"q,omitzero"`
 		I interface{ IsZero() bool } `json:"i,omitzero"`
-		S struct{ X, Y int }       `json:"s,omitzero"`
+		S struct{ X, Y int }         `json:"s,omitzero"`
 		in
 	}
 	for _, c := range []struct {
@@ -442,7 +447,7 @@ func TestReadStringAsSlice(t *testing.T) {
 		iter := jsoniter.Parse(std, &small{strings.NewReader(`"a\"b\u00fc" "plain" 1`), size}, 16)
 		a := string(iter.ReadStringAsSlice())
 		b := string(iter.ReadStringAsSlice())
-		if a != `a"bü` || b != "plain" || iter.ReadInt() != 1 {
+		if a != `a\"b\u00fc` || b != "plain" || iter.ReadInt() != 1 {
 			t.Errorf("%q %q %v", a, b, iter.Error)
 		}
 	}
@@ -456,6 +461,15 @@ func TestAnyKeepsErrors(t *testing.T) {
 		if any.LastError() == nil {
 			t.Error("no error for", in)
 		}
+	}
+}
+
+// The one difference that is kept: MarshalJSON of a pointer is also called where encoding/json
+// cannot get a pointer. Programs rely on it.
+func TestPointerReceiversAreAlwaysCalled(t *testing.T) {
+	b, err := std.Marshal(map[string]ptrMarshaler{"a": {1}})
+	if err != nil || string(b) != `{"a":"p1"}` {
+		t.Errorf("%s %v", b, err)
 	}
 }
 

@@ -121,26 +121,41 @@ func (iter *Iterator) readEscapedChar(c byte, str []byte) []byte {
 }
 
 // ReadStringAsSlice read string from iterator without copying into string form.
+// Escapes are not resolved, they are returned as they are in the input. Use ReadString for text.
 // The []byte can not be kept, as it will change after next iterator call.
 func (iter *Iterator) ReadStringAsSlice() (ret []byte) {
 	c := iter.nextToken()
-	if c == '"' {
-		for i := iter.head; i < iter.tail; i++ {
-			if iter.buf[i] == '"' {
-				// fast path: reuse the underlying buffer
-				ret = iter.buf[iter.head:i]
-				iter.head = i + 1
-				return ret
-			}
-			if iter.buf[i] == '\\' {
-				break
-			}
-		}
-		// there are escapes, or the string continues in the next part of the input
-		return []byte(iter.readStringSlowPath())
+	if c != '"' {
+		iter.ReportError("ReadStringAsSlice", `expects " or n, but found `+string([]byte{c}))
+		return
 	}
-	iter.ReportError("ReadStringAsSlice", `expects " or n, but found `+string([]byte{c}))
-	return
+	for i := iter.head; i < iter.tail; i++ {
+		if iter.buf[i] == '"' {
+			// fast path: reuse the underlying buffer
+			ret = iter.buf[iter.head:i]
+			iter.head = i + 1
+			return ret
+		}
+		if iter.buf[i] == '\\' {
+			i++ // an escaped quote does not end the string
+		}
+	}
+	// the string continues in the next part of the input
+	copied := make([]byte, 0, (iter.tail-iter.head)*2)
+	for {
+		c := iter.readByte()
+		if iter.Error != nil {
+			iter.ReportError("ReadStringAsSlice", "unexpected end of input")
+			return copied
+		}
+		if c == '"' {
+			return copied
+		}
+		copied = append(copied, c)
+		if c == '\\' {
+			copied = append(copied, iter.readByte())
+		}
+	}
 }
 
 func (iter *Iterator) readU4() (ret rune) {

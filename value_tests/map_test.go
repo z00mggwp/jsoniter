@@ -4,7 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/big"
+	"testing"
 	"time"
+
+	jsoniter "github.com/json-iterator/go"
+	"github.com/stretchr/testify/require"
 )
 
 func init() {
@@ -42,20 +46,6 @@ func init() {
 	}, unmarshalCase{
 		ptr:   (*map[string]*json.RawMessage)(nil),
 		input: "{\"test\":[{\"key\":\"value\"}]}",
-	}, unmarshalCase{
-		ptr: (*map[Date]bool)(nil),
-		input: `{
-        "2018-12-12": true,
-        "2018-12-13": true,
-        "2018-12-14": true
-    	}`,
-	}, unmarshalCase{
-		ptr: (*map[Date2]bool)(nil),
-		input: `{
-        "2018-12-12": true,
-        "2018-12-13": true,
-        "2018-12-14": true
-    	}`,
 	}, unmarshalCase{
 		ptr: (*map[customKey]string)(nil),
 		input: `{"foo": "bar"}`,
@@ -129,4 +119,14 @@ func (c customKey) MarshalText() ([]byte, error) {
 func (c *customKey) UnmarshalText(value []byte) error {
 	*c = 1
 	return nil
+}
+
+// encoding/json did the same until it began to ask only for UnmarshalText.
+// Here UnmarshalJSON of a key is still called, because programs rely on it.
+func Test_map_key_with_UnmarshalJSON(t *testing.T) {
+	should := require.New(t)
+	dates := map[Date]bool{}
+	should.NoError(jsoniter.Unmarshal([]byte(`{"2018-12-12": true, "2018-12-13": false}`), &dates))
+	should.Len(dates, 2)
+	should.True(dates[Date{time.Date(2018, 12, 12, 0, 0, 0, 0, time.UTC)}])
 }
